@@ -1,3 +1,7 @@
+## 2026-12-01 - Q1 and Q4 menu cleanup
+- Remove the Trim Top of Pipe button and the duplicate Pipe Stake Label button from Q1 Check. Pipe Stake Label remains under Q1 Top Check.
+- Remove the PDF Viewer button and the Subdivision Linework section from Q4 Mapping. PDF Clip still runs the native PDFC command. Existing typed commands remain available.
+
 ## 2026-11-18 - Pipe stake cut comparison
 - Add stake cut, staked invert, and signed staked-minus-design invert to the Excel check report.
 

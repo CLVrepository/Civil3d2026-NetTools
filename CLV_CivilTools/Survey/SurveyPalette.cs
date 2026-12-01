@@ -143,7 +143,6 @@ namespace CLV_CivilTools.Survey
             layout.Controls.Add(CreateSectionLabel("TOOLS"));
             layout.Controls.Add(CreateCommandButton("POINT INVERSE", "SURVEY-POINT-INVERSE"));
             layout.Controls.Add(CreateCommandButton("DRAW TIE LINE", "SURVEY-DRAW-TIE-LINE"));
-            layout.Controls.Add(CreateCommandButton("PDF VIEWER", "PDFVIEW"));
             layout.Controls.Add(CreateCommandButton("PDF CLIP", "PDFC"));
             layout.Controls.Add(CreateCommandButton("LEGAL DESCRIPTION", "LEGALDESC"));
             layout.Controls.Add(CreateCommandButton("XREF COLOR", "SURVEY-XREF-COLOR"));
@@ -157,13 +156,6 @@ namespace CLV_CivilTools.Survey
             layout.Controls.Add(CreateCommandButton("CLOSURE MARKERS", "SURVEY-CLOSURE-MARKERS"));
             layout.Controls.Add(CreateCommandButton("GOTO SEGMENT", "SURVEY-CLOSURE-GOTO"));
             layout.Controls.Add(CreateCommandButton("CLEAR REVIEW MARKERS", "SURVEY-CLOSURE-CLEAR-REVIEW"));
-
-            layout.Controls.Add(CreateSectionLabel("SUBDIVISION LINEWORK"));
-            layout.Controls.Add(CreateCommandButton("SITE SETTINGS", "CLV_SUBDIV_SITE_SETTINGS"));
-            layout.Controls.Add(CreateCommandButton("ROADS", "CLV_SUBDIV_ROADS"));
-            layout.Controls.Add(CreateCommandButton("CUL-DE-SAC", "CLV_SUBDIV_CULDESAC"));
-            layout.Controls.Add(CreateCommandButton("INTERSECTION", "CLV_SUBDIV_INTERSECTION"));
-            layout.Controls.Add(CreateCommandButton("LOT LINES", "CLV_SUBDIV_LOT_LINES"));
 
             return layout;
         }

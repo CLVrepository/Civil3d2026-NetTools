@@ -1,6 +1,6 @@
 # Pipe information labels at staking check shots
 
-Run **UFLS-PIPE-STAKE-LABEL** from Q1 > CHECK > INFO > PIPE STAKE LABEL, or Q1 > TOP CHECK > LABEL > PIPE STAKE LABEL.
+Run **UFLS-PIPE-STAKE-LABEL** from Q1 > TOP CHECK > LABEL > PIPE STAKE LABEL.
 
 Select a Civil gravity pipe/box, optionally select a Civil alignment, then select the first check point. Set the text height (model drawing feet; default 0.1) after that point, then place the label. Continue selecting points and placing labels with that height. Enter finishes; Esc cancels the current command.
 

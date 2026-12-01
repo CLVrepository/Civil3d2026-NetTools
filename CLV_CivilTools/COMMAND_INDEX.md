@@ -535,7 +535,7 @@ UFLS4 | Ufls/UflsManholeAutoCreate.cs | Command Line / Q1 Palette dialog | Auto-
 UFLS41P | Ufls/UflsManholeAutoCreate.cs | Command Line / Q1 Palette dialog | Auto-creates 1P manholes from clustered survey center-point shots.
 UFLS-MH-AUTO | Ufls/UflsManholeAutoCreate.cs | Command Line / Legacy Alias | Alias to the UFLS4 manhole auto-create workflow.
 UFLS-MH-AUTO-1P | Ufls/UflsManholeAutoCreate.cs | Command Line / Legacy Alias | Alias to the UFLS41P single-point manhole auto-create workflow.
-UFLS5 | Ufls/UflsTopOfPipe.cs | Command Line / Q1 Palette | Trims top-of-pipe linework.
+UFLS5 | Ufls/UflsTopOfPipe.cs | Command Line | Trims top-of-pipe linework.
 UFLS-PIPE-LABEL-3D | Ufls/UflsPipeLabels.cs | Command Line / Q1 Palette (`LABEL INVERT`) | Selects one 3D polyline and places START INVERT / END INVERT elevation text on layer V-SURV-PIPE-INVT with the label rotation aligned to the pipe direction.
 UFLS-PIPE-INFO | Ufls/UflsPipeInfo.cs | Command Line / Q1 Palette (`PIPE INFO @ POINT`) | Reports Civil 3D pipe information and computed elevation values at the picked point.
 UFLS6 | Ufls/UflsSingleManhole.cs | Command Line / Q1 Palette | Creates a 3P manhole from 3 COGO points.
@@ -559,7 +559,7 @@ UFLS-ADJ-DI-ALL | Ufls/UflsAdjustCommands.cs | Command Line / Q1 ADJUST | Scans 
 
 
 
-PDFVIEW | PdfViewer/PdfViewerCommands.cs | Command Line / Q4 Palette (`PDF VIEWER`) | Opens the dockable Map Review PDF Viewer, supports named plan mappings and reference categories, follows model-space pan/zoom, and provides Return to Current.
+PDFVIEW | PdfViewer/PdfViewerCommands.cs | Command Line (removed from Q4 MAPPING) | Opens the dockable Map Review PDF Viewer, supports named plan mappings and reference categories, follows model-space pan/zoom, and provides Return to Current.
 PDFC | Native AutoCAD command | Q4 > MAPPING > TOOLS (`PDF CLIP`) | Starts the native PDF clipping command.
 MAPREVIEW | PdfViewer/PdfViewerCommands.cs | Command Line | Alias for `PDFVIEW`.
 
@@ -735,7 +735,7 @@ NEW IN THIS REVISION
 
 - DRAW TIE LINE now restores the user's previous current layer after the native LINE command ends or is cancelled.
 
-## Prompt 3 / Subdivision linework updates
+## Subdivision linework (command line only)
 
 - `CLV_SUBDIV_SITE_SETTINGS` / `SUBDIV-SITE-SETTINGS` / `SUBDIVISION-SITE-SETTINGS` — Opens subdivision project defaults for typical road width, cul-de-sac radius, cul-de-sac tie-in radius, and curb return radius.
 - `CLV_SUBDIV_ROADS` / `SUBDIV-ROADS` / `SUBDIVISION-ROADS` — Generates road-edge offsets from selected centerline geometry using the current SITE SETTINGS typical road width. Legacy road-edge aliases remain supported.
