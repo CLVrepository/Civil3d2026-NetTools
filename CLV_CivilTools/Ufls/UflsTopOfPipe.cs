@@ -37,9 +37,8 @@ namespace CLV_CivilTools
         //      - polylines in Modelspace on V-SURV-STRC-INNR-2D~~
         //      - polylines inside first-level blocks on that layer
         //      - circles on that layer (modelspace + blocks)
-        //  * If upstream/downstream extreme pick lies INSIDE a
-        //    structure interval (based on intersection order),
-        //    do NOT extend into that structure on that side.
+        //  * If the fitted shot limit lies inside the chosen outline,
+        //    terminate at the entry wall along the fitted line.
         //  * Creates 3D polyline on V-SURV-PIPE-OUTR
         // ------------------------------------------------------------
         [CommandMethod("UFLS", "UFLS1", CommandFlags.Modal)]
@@ -143,224 +142,44 @@ namespace CLV_CivilTools
                     }
                 }
 
-                // -------------------------------------------
-                // 3) Collect structure inner-wall geometry
-                //    from modelspace *and* first-level blocks:
-                //    - polyline segments
-                //    - circles (manholes, etc.)
-                // -------------------------------------------
-                List<Point2d> boundaryIntersectionPoints;
-                List<Point2d> openIntersectionPoints;
-                List<(Point2d P0, Point2d P1)> openStructureSegments;
-                List<(Point2d P0, Point2d P1)> closedBoundarySegments;
-                List<List<Point2d>> structureLoops;
-                List<(Point2d Center, double Radius)> structureCircles;
-
+                var openWalls = new List<(Point2d P0, Point2d P1)>();
+                var closedWalls = new List<(Point2d P0, Point2d P1)>();
+                var innerLoops = new List<List<Point2d>>();
+                var circles = new List<(Point2d Center, double Radius)>();
                 using (var tr = db.TransactionManager.StartTransaction())
                 {
-                    openStructureSegments = new List<(Point2d P0, Point2d P1)>();
-                    closedBoundarySegments = new List<(Point2d P0, Point2d P1)>();
-                    structureLoops = new List<List<Point2d>>();
-                    structureCircles = new List<(Point2d Center, double Radius)>();
-
                     CollectInnerStructureGeometry(
-                        tr,
-                        db,
-                        openStructureSegments,
-                        closedBoundarySegments,
-                        structureLoops,
-                        structureCircles);
-
-
-                    var boundarySegPts =
-                        FindIntersectionPointsFromSegments(closedBoundarySegments, centroid, dir);
-                    var openSegPts =
-                        FindIntersectionPointsFromSegments(openStructureSegments, centroid, dir);
-                    var circlePts =
-                        FindIntersectionPointsFromCircles(structureCircles, centroid, dir);
-
-                    boundaryIntersectionPoints = DeduplicateIntersectionPoints(boundarySegPts
-                        .Concat(circlePts)
-                        .ToList());
-                    openIntersectionPoints = DeduplicateIntersectionPoints(openSegPts);
-
-                    if (debug)
-                    {
-                        ed.WriteMessage(
-                            "\nUFLS1DBG: collected {0} open segments, {1} closed loops, {2} circles.",
-                            openStructureSegments.Count,
-                            structureLoops.Count,
-                            structureCircles.Count);
-                        ed.WriteMessage(
-                            "\nUFLS1DBG: boundary intersections = {0}, open-segment intersections = {1}.",
-                            boundaryIntersectionPoints.Count,
-                            openIntersectionPoints.Count);
-                    }
-
+                        tr, db, openWalls, closedWalls, innerLoops, circles, preserveInnerOutlines: true);
                     tr.Commit();
                 }
 
-                // -------------------------------------------
-                // 3b) Build the final pipe on the fitted alignment, not as
-                //     a direct connection between the first and last picked
-                //     COGO points.  The picked end shots only define the
-                //     station limits.  The actual start/end geometry is
-                //     projected onto the Civil-style plan-view best-fit line
-                //     and then extended along that same fitted line to the
-                //     nearest inner wall on each side.
-                // -------------------------------------------
-                Point3d fittedA = PointOnFittedPipe(centroid, dir, fit, tMinPick);
-                Point3d fittedB = PointOnFittedPipe(centroid, dir, fit, tMaxPick);
+                var direction = new Vector2d(dir.X, dir.Y);
+                Point3d fittedStart = PointOnFittedPipe(centroid, dir, fit, tMinPick);
+                Point3d fittedEnd = PointOnFittedPipe(centroid, dir, fit, tMaxPick);
+                var startWall = FindClosestFootprintWall(fittedStart, direction.Negate(), innerLoops, circles, openWalls);
+                var endWall = FindClosestFootprintWall(fittedEnd, direction, innerLoops, circles, openWalls);
+                double startStation = tMinPick - startWall.Offset.GetValueOrDefault();
+                double endStation = tMaxPick + endWall.Offset.GetValueOrDefault();
+                bool validWallStations = startStation < endStation;
+                Point3d pStart = validWallStations ? PointOnFittedPipe(centroid, dir, fit, startStation) : fittedStart;
+                Point3d pEnd = validWallStations ? PointOnFittedPipe(centroid, dir, fit, endStation) : fittedEnd;
 
-                Point3d pStart = fittedA;
-                Point3d pEnd = fittedB;
-
-                var dir2 = new Vector2d(dir.X, dir.Y);
-                bool firstIsA = Distance2dSquared(fittedA, pts[0]) <= Distance2dSquared(fittedB, pts[0]);
-                bool startParamHit = false;
-                bool endParamHit = false;
-                double startParamDistance = 0.0;
-                double endParamDistance = 0.0;
-                bool startRayHit = false;
-                bool endRayHit = false;
-                double startRayDistance = 0.0;
-                double endRayDistance = 0.0;
-
-                if (dir2.Length >= 1e-9)
+                if (validWallStations)
                 {
-                    var dir2Unit = dir2.GetNormal();
-                    var startBase2d = new Point2d(fittedA.X, fittedA.Y);
-                    var endBase2d = new Point2d(fittedB.X, fittedB.Y);
-
-                    if (TryFindNearestWallAlongRay(
-                        closedBoundarySegments,
-                        openStructureSegments,
-                        structureCircles,
-                        startBase2d,
-                        dir2Unit.Negate(),
-                        out startRayDistance))
-                    {
-                        startRayHit = true;
-                        double tStart = tMinPick - startRayDistance;
-                        pStart = PointOnFittedPipe(centroid, dir, fit, tStart);
-                    }
-                    else
-                    {
-                        var before = boundaryIntersectionPoints
-                            .Concat(openIntersectionPoints)
-                            .Select(pt => Dot(VectorFrom(new Point3d(pt.X, pt.Y, centroid.Z), centroid), dir))
-                            .Where(t => t < tMinPick)
-                            .ToList();
-                        if (before.Count > 0)
-                        {
-                            startParamHit = true;
-                            var tBest = before.Max();
-                            startParamDistance = tMinPick - tBest;
-                            pStart = PointOnFittedPipe(centroid, dir, fit, tBest);
-                        }
-                    }
-
-                    if (TryFindNearestWallAlongRay(
-                        closedBoundarySegments,
-                        openStructureSegments,
-                        structureCircles,
-                        endBase2d,
-                        dir2Unit,
-                        out endRayDistance))
-                    {
-                        endRayHit = true;
-                        double tEnd = tMaxPick + endRayDistance;
-                        pEnd = PointOnFittedPipe(centroid, dir, fit, tEnd);
-                    }
-                    else
-                    {
-                        var after = boundaryIntersectionPoints
-                            .Concat(openIntersectionPoints)
-                            .Select(pt => Dot(VectorFrom(new Point3d(pt.X, pt.Y, centroid.Z), centroid), dir))
-                            .Where(t => t > tMaxPick)
-                            .ToList();
-                        if (after.Count > 0)
-                        {
-                            endParamHit = true;
-                            var tBest = after.Min();
-                            endParamDistance = tBest - tMaxPick;
-                            pEnd = PointOnFittedPipe(centroid, dir, fit, tBest);
-                        }
-                    }
+                    ed.WriteMessage($"\nUFLS1: Inner wall check. Start: {DescribeFootprintWall(startWall, pStart)}. "
+                        + $"End: {DescribeFootprintWall(endWall, pEnd)}.");
                 }
                 else
                 {
-                    pStart = PointOnFittedPipe(centroid, dir, fit, tMinPick);
-                    pEnd = PointOnFittedPipe(centroid, dir, fit, tMaxPick);
+                    ed.WriteMessage("\nUFLS1: Wall adjustments overlap. Both fitted shot limits retained.");
                 }
 
                 if (debug)
                 {
-                    ed.WriteMessage(
-                        "\nUFLS1DBG: tMinPick={0:F4}, tMaxPick={1:F4}, firstIsA={2}, startParamHit={3}, endParamHit={4}.",
-                        tMinPick,
-                        tMaxPick,
-                        firstIsA,
-                        startParamHit,
-                        endParamHit);
-                    ed.WriteMessage(
-                        "\nUFLS1DBG: startParamDistance={0:F4}, endParamDistance={1:F4}.",
-                        startParamDistance,
-                        endParamDistance);
-                    ed.WriteMessage(
-                        "\nUFLS1DBG: centroid=({0:F4}, {1:F4}, {2:F4}), dir=({3:F6}, {4:F6}, {5:F6}).",
-                        centroid.X,
-                        centroid.Y,
-                        centroid.Z,
-                        dir.X,
-                        dir.Y,
-                        dir.Z);
-                    ed.WriteMessage(
-                        "\nUFLS1DBG: fittedA=({0:F4}, {1:F4}, {2:F4}), fittedB=({3:F4}, {4:F4}, {5:F4}).",
-                        fittedA.X,
-                        fittedA.Y,
-                        fittedA.Z,
-                        fittedB.X,
-                        fittedB.Y,
-                        fittedB.Z);
-                    ed.WriteMessage(
-                        "\nUFLS1DBG: fitted/default start=({0:F4}, {1:F4}, {2:F4}), end=({3:F4}, {4:F4}, {5:F4}).",
-                        pStart.X,
-                        pStart.Y,
-                        pStart.Z,
-                        pEnd.X,
-                        pEnd.Y,
-                        pEnd.Z);
-                }
-                if (debug)
-                {
-                    ed.WriteMessage(
-                        "\nUFLS1DBG: ray startHit={0}, startDistance={1:F4}, endHit={2}, endDistance={3:F4}.",
-                        startRayHit,
-                        startRayDistance,
-                        endRayHit,
-                        endRayDistance);
-                    ed.WriteMessage(
-                        "\nUFLS1DBG: final start=({0:F4}, {1:F4}, {2:F4}), end=({3:F4}, {4:F4}, {5:F4}).",
-                        pStart.X,
-                        pStart.Y,
-                        pStart.Z,
-                        pEnd.X,
-                        pEnd.Y,
-                        pEnd.Z);
+                    ed.WriteMessage($"\nUFLS1DBG: {innerLoops.Count} closed outlines, {circles.Count} circles, "
+                        + $"{openWalls.Count} open segments. Fitted stations {tMinPick:F3} to {tMaxPick:F3}.");
                 }
 
-                string startWall = startRayHit || startParamHit
-                    ? $"wall {startRayDistance + startParamDistance:F2} ft from the fitted shot limit"
-                    : "no inner wall intersected";
-                string endWall = endRayHit || endParamHit
-                    ? $"wall {endRayDistance + endParamDistance:F2} ft from the fitted shot limit"
-                    : "no inner wall intersected";
-                ed.WriteMessage($"\nUFLS1: Inner wall check. Start: {startWall}. End: {endWall}.");
-
-                // -------------------------------------------
-                // 4) Compute 3D start/end points
-                // -------------------------------------------
                 // -------------------------------------------
                 // 5) Create 3D polyline on V-SURV-PIPE-OUTR
                 // -------------------------------------------
@@ -1410,7 +1229,8 @@ namespace CLV_CivilTools
             List<(Point2d P0, Point2d P1)> openSegments,
             List<(Point2d P0, Point2d P1)> closedBoundarySegments,
             List<List<Point2d>> closedLoops,
-            List<(Point2d Center, double Radius)> circles)
+            List<(Point2d Center, double Radius)> circles,
+            bool preserveInnerOutlines = false)
         {
             var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
             var ms = (BlockTableRecord)tr.GetObject(
@@ -1433,6 +1253,16 @@ namespace CLV_CivilTools
                     rawClosedLoops,
                     rawCircles,
                     visitedBlockDefs);
+            }
+
+            if (preserveInnerOutlines)
+            {
+                // The inner-wall layer already identifies the desired outline.
+                // Do not discard a tagged inner wall just because another contour surrounds it.
+                openSegments.AddRange(rawOpenSegments);
+                closedLoops.AddRange(rawClosedLoops);
+                circles.AddRange(rawCircles);
+                return;
             }
 
             var loopKeep = Enumerable.Repeat(true, rawClosedLoops.Count).ToArray();
@@ -2260,73 +2090,98 @@ namespace CLV_CivilTools
         }
 
 
-        private static bool TryFindNearestWallAlongRay(
-            List<(Point2d P0, Point2d P1)> boundarySegments,
-            List<(Point2d P0, Point2d P1)> openSegments,
+        private readonly record struct FootprintWall(string Kind, double Distance, double? Offset);
+
+        private static FootprintWall FindClosestFootprintWall(
+            Point3d fittedEnd,
+            Vector2d outward,
+            List<List<Point2d>> loops,
             List<(Point2d Center, double Radius)> circles,
-            Point2d basePt,
-            Vector2d dirUnit,
-            out double distance)
+            List<(Point2d P0, Point2d P1)> openWalls)
         {
-            double nearest = double.PositiveInfinity;
-            foreach (var seg in boundarySegments.Concat(openSegments))
+            const double tolerance = 1e-6;
+            var origin = new Point2d(fittedEnd.X, fittedEnd.Y);
+            var closest = new FootprintWall(string.Empty, double.PositiveInfinity, null);
+
+            foreach (var loop in loops)
             {
-                if (TryIntersectSegment(basePt, dirUnit, seg.P0, seg.P1, out double hit) && hit >= -1e-6)
-                    nearest = Math.Min(nearest, Math.Max(0.0, hit));
-            }
+                if (!loop.Any(point => (point - origin).DotProduct(outward) >= -tolerance))
+                    continue;
 
-            if (TryFindNearestIntersectionAlongRay(circles, basePt, dirUnit, out double circleHit))
-                nearest = Math.Min(nearest, circleHit);
-
-            distance = nearest;
-            return double.IsFinite(nearest);
-        }
-
-        private static bool TryFindNearestIntersectionAlongRay(
-            List<(Point2d Center, double Radius)> circles,
-            Point2d basePt,
-            Vector2d dirUnit,
-            out double distance)
-        {
-            distance = 0.0;
-
-            var circleHits = new List<double>();
-            double a = dirUnit.DotProduct(dirUnit);
-            if (a > 1e-12)
-            {
-                foreach (var circle in circles)
+                bool inside = PointInPolygon(origin, loop);
+                double distance = double.PositiveInfinity;
+                var hits = new List<double>();
+                for (int i = 0; i < loop.Count; i++)
                 {
-                    Vector2d f = basePt - circle.Center;
-                    double b = 2.0 * dirUnit.DotProduct(f);
-                    double c = f.DotProduct(f) - circle.Radius * circle.Radius;
-                    double disc = b * b - 4.0 * a * c;
-                    if (disc < 0.0)
-                        continue;
-
-                    double sqrtDisc = Math.Sqrt(disc);
-                    double s1 = (-b - sqrtDisc) / (2.0 * a);
-                    double s2 = (-b + sqrtDisc) / (2.0 * a);
-
-                    if (s1 >= -1e-6)
-                        circleHits.Add(Math.Max(0.0, s1));
-                    if (s2 >= -1e-6)
-                        circleHits.Add(Math.Max(0.0, s2));
+                    Point2d start = loop[i];
+                    Point2d end = loop[(i + 1) % loop.Count];
+                    distance = Math.Min(distance, DistancePointToSegment(origin, start, end));
+                    if (TryIntersectSegment(origin, outward, start, end, out double hit))
+                        hits.Add(hit);
                 }
+
+                if (distance >= closest.Distance)
+                    continue;
+
+                double? offset = distance <= tolerance ? 0.0 : hits
+                    .Where(hit => inside ? hit < 0.0 : hit >= 0.0)
+                    .OrderBy(hit => Math.Abs(hit))
+                    .Select(hit => (double?)hit)
+                    .FirstOrDefault();
+                closest = new FootprintWall("closed inner-wall outline", distance, offset);
             }
 
-            if (circleHits.Count == 0)
-                return false;
+            foreach (var circle in circles)
+            {
+                Vector2d toCenter = circle.Center - origin;
+                double along = toCenter.DotProduct(outward);
+                if (along + circle.Radius < -tolerance)
+                    continue;
 
-            distance = circleHits.Min();
-            return true;
+                double radialGap = toCenter.Length - circle.Radius;
+                double distance = Math.Abs(radialGap);
+                if (distance >= closest.Distance)
+                    continue;
+
+                double perpendicular = Cross2d(outward, toCenter);
+                double halfChordSquared = circle.Radius * circle.Radius - perpendicular * perpendicular;
+                double? offset = distance <= tolerance ? 0.0 : null;
+                if (!offset.HasValue && halfChordSquared >= 0.0)
+                {
+                    double entry = along - Math.Sqrt(halfChordSquared);
+                    if (radialGap < 0.0 || entry >= 0.0)
+                        offset = entry;
+                }
+                closest = new FootprintWall("circular inner-wall outline", distance, offset);
+            }
+
+            foreach (var wall in openWalls)
+            {
+                if (!TryIntersectSegment(origin, outward, wall.P0, wall.P1, out double hit) || hit < -tolerance)
+                    continue;
+
+                double distance = DistancePointToSegment(origin, wall.P0, wall.P1);
+                if (distance < closest.Distance)
+                    closest = new FootprintWall("open inner-wall linework", distance, Math.Max(0.0, hit));
+            }
+
+            return closest;
         }
 
-private static double NormalizePositiveAngle(double angle)
+        private static string DescribeFootprintWall(FootprintWall wall, Point3d endpoint)
         {
-            double twoPi = Math.PI * 2.0;
-            while (angle < 0.0) angle += twoPi;
-            while (angle >= twoPi) angle -= twoPi;
-            return angle;
+            if (string.IsNullOrEmpty(wall.Kind))
+                return "no eligible inner-wall linework; fitted shot limit retained";
+            if (!wall.Offset.HasValue)
+                return $"closest {wall.Kind} is {wall.Distance:F2} ft away but misses the fitted line; fitted shot limit retained";
+
+            string action = wall.Offset.Value switch
+            {
+                > 0.0 => $"extended {wall.Offset.Value:F2} ft",
+                < 0.0 => $"trimmed {-wall.Offset.Value:F2} ft",
+                _ => "already at wall"
+            };
+            return $"{action} to {wall.Kind} (E {endpoint.X:F3}, N {endpoint.Y:F3}, Z {endpoint.Z:F3})";
         }
 
         private static double ComputeArcFitScore(

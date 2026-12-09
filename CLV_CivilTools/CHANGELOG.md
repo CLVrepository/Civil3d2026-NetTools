@@ -1,3 +1,7 @@
+## 2026-12-09 - Top of Pipe footprint selection
+- Choose nearby surveyed inner-wall linework before applying wall intersections to the fitted pipe. Support closed footprint linework, circles, and open wall segments on the inner-wall layer, including block contents.
+- Retain tagged inner outlines during footprint collection and trim an overshot endpoint back to the entry wall. Report the wall geometry and final endpoint coordinates, or explain why the shot limit was retained.
+
 ## 2026-12-09 - Top of Pipe inner-wall extension
 - Recognize inner-wall geometry on layer 0 inside blocks inserted on the inner-wall layer, including nested block transforms. Pick the nearest wall intersection across segments and circles, and report the result at each end.
 
