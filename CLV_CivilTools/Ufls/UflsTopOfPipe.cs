@@ -74,6 +74,8 @@ namespace CLV_CivilTools
                 // 1) Collect 2+ COGO points with numbered markers
                 // -------------------------------------------
                 var pts = GetPipePointsFromCogo(ed, db, markerIds, follow);
+                if (pts == null)
+                    return;
                 if (pts.Count < 2)
                 {
                     ed.WriteMessage("\nUFLS1: Need at least 2 COGO points. Command cancelled.");
@@ -89,6 +91,7 @@ namespace CLV_CivilTools
                 // then separately fits elevation against station along that
                 // alignment. The previous full 3D PCA could shift the plan
                 // location when the selected shots had elevation spread.
+                ed.WriteMessage($"\nUFLS1: Fitting top of pipe to {pts.Count} selected COGO points.");
                 var fit = ComputeTopOfPipeBestFit(pts);
                 var centroid = fit.Centroid;
                 var dir = fit.Direction;
@@ -602,7 +605,7 @@ namespace CLV_CivilTools
         // ------------------------------------------------------------
         // 1) COGO selection + numbered markers
         // ------------------------------------------------------------
-        private static List<Point3d> GetPipePointsFromCogo(
+        private static List<Point3d>? GetPipePointsFromCogo(
             Editor ed,
             Database db,
             List<ObjectId> markerIds,
@@ -645,15 +648,23 @@ namespace CLV_CivilTools
                 var peo = new PromptEntityOptions(
                     first
                         ? "\nSelect COGO point for top-of-pipe (2+). Enter to finish: "
-                        : "\nSelect next COGO point. Enter to finish: ");
+                        : "\nSelect next COGO point. Enter to finish: ")
+                {
+                    AllowNone = true
+                };
 
                 peo.SetRejectMessage("\nOnly COGO points are allowed.");
                 peo.AddAllowedClass(typeof(CogoPoint), exactMatch: false);
 
                 var per = ed.GetEntity(peo);
 
+                if (per.Status == PromptStatus.None)
+                    return pts;
                 if (per.Status != PromptStatus.OK)
-                    break;
+                {
+                    ed.WriteMessage($"\nUFLS1: Point selection ended ({per.Status}). No top-of-pipe polyline created.");
+                    return null;
+                }
 
                 using (var tr = db.TransactionManager.StartTransaction())
                 {
@@ -698,8 +709,6 @@ namespace CLV_CivilTools
 
                 first = false;
             }
-
-            return pts;
         }
 
         private static bool TryAutoPanToNextTopOfPipeGroup(
@@ -724,6 +733,9 @@ namespace CLV_CivilTools
             if (dir2.Length < 1e-9)
                 return false;
 
+            // Look ahead locally. A distant point on the same bearing is not a reason to leave this run.
+            double maxAlongFeet = Math.Max(dir2.Length * 2.0,
+                Math.Max(targetViewWidth.GetValueOrDefault(), targetViewHeight.GetValueOrDefault()));
             dir2 = dir2.GetNormal();
 
             var candidates = new List<(ObjectId Id, Point3d Pt, double Along, double Offset)>();
@@ -749,7 +761,7 @@ namespace CLV_CivilTools
                     var vec = new Vector2d(pt.X - last.X, pt.Y - last.Y);
 
                     double along = vec.DotProduct(dir2);
-                    if (along <= minAlongFeet)
+                    if (along <= minAlongFeet || along > maxAlongFeet)
                         continue;
 
                     double offset = Math.Abs((dir2.X * vec.Y) - (dir2.Y * vec.X));
@@ -778,7 +790,10 @@ namespace CLV_CivilTools
                 return false;
 
             CreateOrReplaceAutoPanGuideLine(db, markerIds, last, dir2, group.Max(g => g.Along) + 5.0);
-            ZoomToTopOfPipeGroup(ed, last, dir2, group, searchHalfWidthFeet, targetViewWidth, targetViewHeight);
+            // Center on a real candidate even when the initial view is tightly zoomed.
+            double centerAlong = (group[0].Along + group[group.Count - 1].Along) * 0.5;
+            Point3d center = group.OrderBy(candidate => Math.Abs(candidate.Along - centerAlong)).First().Pt;
+            PanToTopOfPipePoint(ed, center, targetViewWidth, targetViewHeight);
             return true;
         }
 
@@ -839,40 +854,6 @@ namespace CLV_CivilTools
             }
         }
 
-        private static void ZoomToTopOfPipeGroup(
-            Editor ed,
-            Point3d startPoint,
-            Vector2d dir2,
-            List<(ObjectId Id, Point3d Pt, double Along, double Offset)> group,
-            double searchHalfWidthFeet,
-            double? targetViewWidth,
-            double? targetViewHeight)
-        {
-            if (group == null || group.Count == 0)
-                return;
-
-            double firstAlong = group.Min(g => g.Along);
-            double lastAlong = group.Max(g => g.Along);
-            double centerAlong = (firstAlong + lastAlong) * 0.5;
-
-            var center = new Point3d(
-                startPoint.X + (dir2.X * centerAlong),
-                startPoint.Y + (dir2.Y * centerAlong),
-                startPoint.Z);
-
-            if (targetViewWidth.HasValue && targetViewHeight.HasValue &&
-                targetViewWidth.Value > 1e-6 && targetViewHeight.Value > 1e-6)
-            {
-                ZoomCenterByFixedView(ed, center, targetViewWidth.Value, targetViewHeight.Value);
-                return;
-            }
-
-            double longSide = Math.Max(12.0, (lastAlong - firstAlong) + 10.0);
-            double shortSide = Math.Max(10.0, (searchHalfWidthFeet * 2.0) + 6.0);
-
-            ViewState.ZoomCenterByRect(center, longSide, shortSide);
-        }
-
         private static double ComputeDynamicAutoPanHalfWidth(
             Editor ed,
             List<Point3d> pickedPoints,
@@ -916,22 +897,21 @@ namespace CLV_CivilTools
             return dynamicHalfWidth;
         }
 
-        private static void ZoomCenterByFixedView(
-            Editor ed,
-            Point3d centerWcs,
-            double viewWidth,
-            double viewHeight)
+        private static void PanToTopOfPipePoint(Editor ed, Point3d centerWcs, double? viewWidth, double? viewHeight)
         {
-            if (viewWidth <= 1e-6 || viewHeight <= 1e-6)
-                return;
+            using ViewTableRecord view = ed.GetCurrentView();
+            // CenterPoint is in display coordinates, independent of the active UCS.
+            Matrix3d displayToWorld = Matrix3d.PlaneToWorld(view.ViewDirection);
+            displayToWorld = Matrix3d.Displacement(view.Target - Point3d.Origin) * displayToWorld;
+            displayToWorld = Matrix3d.Rotation(-view.ViewTwist, view.ViewDirection, view.Target) * displayToWorld;
+            Point3d centerDcs = centerWcs.TransformBy(displayToWorld.Inverse());
 
-            Matrix3d wcsToUcs = ed.CurrentUserCoordinateSystem.Inverse();
-            Point3d cUcs = centerWcs.TransformBy(wcsToUcs);
-
-            ViewTableRecord view = ed.GetCurrentView();
-            view.CenterPoint = new Point2d(cUcs.X, cUcs.Y);
-            view.Width = viewWidth;
-            view.Height = viewHeight;
+            view.CenterPoint = new Point2d(centerDcs.X, centerDcs.Y);
+            if (viewWidth is > 1e-6 && viewHeight is > 1e-6)
+            {
+                view.Width = viewWidth.Value;
+                view.Height = viewHeight.Value;
+            }
             ed.SetCurrentView(view);
         }
 
