@@ -1,3 +1,7 @@
+## 2026-12-09 - Pipe adjustment invert checks
+- PIPE - ALL lists skipped curved pipes by name and handle. It flags straight pipes whose modeled inverts differ from the matched centerline targets by more than 0.01 ft, or whose inverts could not be verified.
+- PIPE - SINGLE reports the matched centerline handle and expected and actual inverts for the selected straight pipe.
+
 ## 2026-12-01 - Q1 and Q4 menu cleanup
 - Remove the Trim Top of Pipe button and the duplicate Pipe Stake Label button from Q1 Check. Pipe Stake Label remains under Q1 Top Check.
 - Remove the PDF Viewer button and the Subdivision Linework section from Q4 Mapping. PDF Clip still runs the native PDFC command. Existing typed commands remain available.

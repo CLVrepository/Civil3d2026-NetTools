@@ -12,6 +12,8 @@ using Autodesk.AutoCAD.Runtime;
 
 using AcApp = Autodesk.AutoCAD.ApplicationServices.Application;
 using AcRegion = Autodesk.AutoCAD.DatabaseServices.Region;
+using CivilPipe = Autodesk.Civil.DatabaseServices.Pipe;
+using PipeSubType = Autodesk.Civil.DatabaseServices.PipeSubEntityType;
 
 namespace CLV_CivilTools.Ufls
 {
@@ -27,6 +29,7 @@ namespace CLV_CivilTools.Ufls
             @"\\ci.las-vegas.nv.us\pw_data_depot\PW_AutoCAD_Support\Blocks\Survey";
         private const double DefaultSearchRadius = 8.0;
         private const double SinglePipeSearchRadius = 12.0;
+        private const double PipeInvertToleranceFeet = 0.01;
 
         [CommandMethod("UFLS", "UFLS-STUB", CommandFlags.Modal)]
         public static void PlaceStubMarker()
@@ -290,28 +293,53 @@ namespace CLV_CivilTools.Ufls
 
             try
             {
-                int moved = 0;
-
                 using Transaction tr = db.TransactionManager.StartTransaction();
                 List<LineEndpointPair> centerlines = GetPipeCenterlineEndpoints(tr, db, PipeCenterlineLayer);
-                if (centerlines.Count == 0)
-                    throw new InvalidOperationException($"No LINE or 3D POLYLINE entities found on layer {PipeCenterlineLayer}.");
+                var moved = new List<(CivilPipe Pipe, LineEndpointPair Target)>();
+                int skippedCurves = 0;
+                int unmatched = 0;
 
                 foreach (ObjectId id in EnumerateModelSpaceEntityIds(tr, db))
                 {
-                    DBObject dbo = tr.GetObject(id, OpenMode.ForWrite, false);
-                    if (!IsCivilPipe(dbo))
+                    if (tr.GetObject(id, OpenMode.ForRead, false) is not CivilPipe pipe)
                         continue;
 
-                    if (TryFindBestCenterlineForPipe(dbo, centerlines, SinglePipeSearchRadius, out LineEndpointPair best))
+                    if (pipe.SubEntityType == PipeSubType.Curved)
                     {
-                        SetPipeToCenterline(dbo, best);
-                        moved++;
+                        ed.WriteMessage($"\nPIPE - ALL: skipped curved pipe {DescribeAdjustedPipe(pipe)}. Adjust manually.");
+                        skippedCurves++;
+                        continue;
                     }
+
+                    if (!TryFindBestCenterlineForPipe(pipe, centerlines, SinglePipeSearchRadius, out LineEndpointPair best))
+                    {
+                        unmatched++;
+                        continue;
+                    }
+
+                    tr.GetObject(id, OpenMode.ForWrite, false);
+                    SetPipeToCenterline(pipe, best);
+                    moved.Add((pipe, best));
+                }
+
+                // Read all moved pipes after the writes so later edits in the batch are included.
+                var warnings = new List<string>();
+                foreach (var (pipe, target) in moved)
+                {
+                    string? warning = CheckAdjustedPipeInverts(pipe, target, reportMatch: false);
+                    if (warning != null)
+                        warnings.Add(warning);
                 }
 
                 tr.Commit();
-                ed.WriteMessage($"\nUFLS-ADJ-PIPE-AUTO: moved {moved} pipe(s).");
+                foreach (string warning in warnings)
+                    ed.WriteMessage($"\nPIPE - ALL: {warning}");
+
+                if (centerlines.Count == 0)
+                    ed.WriteMessage($"\nPIPE - ALL: no LINE or 3D POLYLINE entities found on layer {PipeCenterlineLayer}.");
+
+                ed.WriteMessage($"\nPIPE - ALL: moved {moved.Count}, skipped {skippedCurves} curved, "
+                    + $"found no matching centerline for {unmatched}, and flagged {warnings.Count} for invert review.");
             }
             catch (System.Exception ex)
             {
@@ -348,8 +376,13 @@ namespace CLV_CivilTools.Ufls
                     throw new InvalidOperationException($"No nearby {PipeCenterlineLayer} LINE or 3D POLYLINE found for the selected pipe.");
 
                 SetPipeToCenterline(pipeObj, best);
+                string? invertReport = pipeObj is CivilPipe pipe && pipe.SubEntityType != PipeSubType.Curved
+                    ? CheckAdjustedPipeInverts(pipe, best, reportMatch: true)
+                    : null;
                 tr.Commit();
-                ed.WriteMessage("\nUFLS-ADJ-PIPE-SINGLE: pipe moved to surveyed centerline.");
+                ed.WriteMessage("\nUFLS-ADJ-PIPE-SINGLE: applied surveyed centerline endpoints.");
+                if (invertReport != null)
+                    ed.WriteMessage($"\nPIPE - SINGLE: {invertReport}");
             }
             catch (System.Exception ex)
             {
@@ -371,17 +404,7 @@ namespace CLV_CivilTools.Ufls
             public double Rotation { get; }
         }
 
-        private readonly struct LineEndpointPair
-        {
-            public LineEndpointPair(Point3d start, Point3d end)
-            {
-                Start = start;
-                End = end;
-            }
-
-            public Point3d Start { get; }
-            public Point3d End { get; }
-        }
+        private readonly record struct LineEndpointPair(Point3d Start, Point3d End, Handle SourceHandle);
 
         private static List<LineEndpointPair> GetPipeCenterlineEndpoints(Transaction tr, Database db, string layerName)
         {
@@ -393,7 +416,7 @@ namespace CLV_CivilTools.Ufls
                 if (dbo is Line ln)
                 {
                     if (string.Equals(ln.Layer, layerName, StringComparison.OrdinalIgnoreCase))
-                        result.Add(new LineEndpointPair(ln.StartPoint, ln.EndPoint));
+                        result.Add(new LineEndpointPair(ln.StartPoint, ln.EndPoint, ln.Handle));
 
                     continue;
                 }
@@ -404,7 +427,7 @@ namespace CLV_CivilTools.Ufls
                         continue;
 
                     if (TryGetPolyline3dEndpoints(tr, pl3d, out Point3d start, out Point3d end))
-                        result.Add(new LineEndpointPair(start, end));
+                        result.Add(new LineEndpointPair(start, end, pl3d.Handle));
                 }
             }
             return result;
@@ -689,7 +712,7 @@ namespace CLV_CivilTools.Ufls
                     if (scoreB < bestScore)
                     {
                         bestScore = scoreB;
-                        bestPair = new LineEndpointPair(cl.End, cl.Start);
+                        bestPair = new LineEndpointPair(cl.End, cl.Start, cl.SourceHandle);
                     }
                 }
             }
@@ -704,6 +727,52 @@ namespace CLV_CivilTools.Ufls
 
             best = default;
             return false;
+        }
+
+        private static string DescribeAdjustedPipe(CivilPipe pipe)
+        {
+            string? name = PipeStakeMath.ReadText(() => pipe.Name);
+            return name == null ? $"[handle {pipe.Handle}]" : $"'{name}' [handle {pipe.Handle}]";
+        }
+
+        private static string? CheckAdjustedPipeInverts(CivilPipe pipe, LineEndpointPair target, bool reportMatch)
+        {
+            string pipeId = DescribeAdjustedPipe(pipe);
+            try
+            {
+                double insideHeight = pipe.InnerHeight;
+                double startZ = pipe.StartPoint.Z;
+                double endZ = pipe.EndPoint.Z;
+                if (!double.IsFinite(insideHeight) || insideHeight <= 0 ||
+                    !double.IsFinite(startZ) || !double.IsFinite(endZ) ||
+                    !double.IsFinite(target.Start.Z) || !double.IsFinite(target.End.Z))
+                {
+                    return $"Could not verify inverts for pipe {pipeId}, source [{target.SourceHandle}]. "
+                        + "The modeled inside height or an endpoint elevation is invalid.";
+                }
+
+                // Native pipe points and the survey source both represent centerline elevations.
+                double halfHeight = insideHeight / 2.0;
+                double expectedStart = target.Start.Z - halfHeight;
+                double expectedEnd = target.End.Z - halfHeight;
+                double actualStart = startZ - halfHeight;
+                double actualEnd = endZ - halfHeight;
+                double startDelta = actualStart - expectedStart;
+                double endDelta = actualEnd - expectedEnd;
+                bool mismatch = Math.Abs(startDelta) > PipeInvertToleranceFeet ||
+                                Math.Abs(endDelta) > PipeInvertToleranceFeet;
+                if (!mismatch && !reportMatch)
+                    return null;
+
+                string status = mismatch ? "Invert mismatch" : "Inverts match source";
+                return $"{status} for pipe {pipeId}, source [{target.SourceHandle}]. "
+                    + $"Start expected {expectedStart:F3}, actual {actualStart:F3} (Δ {startDelta:+0.000;-0.000;0.000}); "
+                    + $"end expected {expectedEnd:F3}, actual {actualEnd:F3} (Δ {endDelta:+0.000;-0.000;0.000}) ft.";
+            }
+            catch (Autodesk.AutoCAD.Runtime.Exception ex)
+            {
+                return $"Could not verify inverts for pipe {pipeId}, source [{target.SourceHandle}]. {ex.Message}";
+            }
         }
 
         private static void SetPipeToCenterline(DBObject pipeObj, LineEndpointPair endpoints)

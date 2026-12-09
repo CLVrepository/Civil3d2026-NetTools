@@ -773,6 +773,7 @@ SOURCE FILE RESPONSIBILITIES
 - `UFLS-STUB` places a stub locator marker block used for pipe-stub adjustment.
 - `UFLS-ADJ-MH-AUTO` / `UFLS-ADJ-MH-ALL` and `UFLS-ADJ-MH-SINGLE` move Civil 3D structures to nearby `UFLS_MH_MARK` and `UFLS_STUB_MARK` locator blocks by writing marker XY directly into the structure position while preserving Z, so stub / null-structure endpoints can be adjusted from the same Q11 workflow.
 - `UFLS-ADJ-PIPE-AUTO` / `UFLS-ADJ-PIPE-ALL` and `UFLS-ADJ-PIPE-SINGLE` align Civil 3D pipe geometry to surveyed LINE and 3D POLYLINE centerlines on layer `V-SURV-PIPE-CNTR`.
+- Batch pipe adjustment skips native curved pipes before opening them for write. Straight-pipe readback compares modeled inverts to matched survey centerline endpoint Z minus half the modeled inside height. Batch reports invert warnings after all moves, while single reports the expected and actual inverts even when they match.
 - `UFLS-ADJ-SD-SINGLE` / `UFLS-ADJ-JNCT-SINGLE` and `UFLS-ADJ-SD-ALL` / `UFLS-ADJ-JNCT-ALL` move storm-drain junction structures to closed inside-wall footprint centers on `V-SURV-STRC-INNR-2D~~`, apply best-fit footprint rotation, and now use a safer closed-polyline center workflow with optional explicit polyline selection for single-mode targeting.
 - `UFLS-ADJ-DI-SINGLE` / `UFLS-ADJ-DI-ALL` move drop-inlet structures to `UFLS_DI_MARK` marker locations and apply the marker rotation.
 
