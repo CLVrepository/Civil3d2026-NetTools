@@ -43,12 +43,15 @@ namespace CLV_CivilTools
         //  * Creates 3D polyline on V-SURV-PIPE-OUTR
         // ------------------------------------------------------------
         [CommandMethod("UFLS", "UFLS1", CommandFlags.Modal)]
-        public static void Ufls1_TopOfPipe() => RunUfls1TopOfPipe(debug: false);
+        public static void Ufls1_TopOfPipe() => RunUfls1TopOfPipe(debug: false, follow: true);
+
+        [CommandMethod("UFLS", "UFLS1NOFOLLOW", CommandFlags.Modal)]
+        public static void Ufls1_TopOfPipe_NoFollow() => RunUfls1TopOfPipe(debug: false, follow: false);
 
         [CommandMethod("UFLS", "UFLS1DBG", CommandFlags.Modal)]
-        public static void Ufls1_TopOfPipe_Debug() => RunUfls1TopOfPipe(debug: true);
+        public static void Ufls1_TopOfPipe_Debug() => RunUfls1TopOfPipe(debug: true, follow: true);
 
-        private static void RunUfls1TopOfPipe(bool debug)
+        private static void RunUfls1TopOfPipe(bool debug, bool follow)
         {
             var doc = AcApp.DocumentManager.MdiActiveDocument;
             if (doc == null) return;
@@ -70,7 +73,7 @@ namespace CLV_CivilTools
                 // -------------------------------------------
                 // 1) Collect 2+ COGO points with numbered markers
                 // -------------------------------------------
-                var pts = GetPipePointsFromCogo(ed, db, markerIds);
+                var pts = GetPipePointsFromCogo(ed, db, markerIds, follow);
                 if (pts.Count < 2)
                 {
                     ed.WriteMessage("\nUFLS1: Need at least 2 COGO points. Command cancelled.");
@@ -124,7 +127,8 @@ namespace CLV_CivilTools
                 if (gradeBreakReport.HasGradeBreak)
                 {
                     int redlineCount = CreateGradeBreakRedlineBoxes(db, gradeBreakReport);
-                    ZoomToPickedPointExtents(ed, pts);
+                    if (follow)
+                        ZoomToPickedPointExtents(ed, pts);
 
                     var reviewResult = TopOfPipeGradeBreakReviewForm.ShowReview(gradeBreakReport, redlineCount);
 
@@ -601,7 +605,8 @@ namespace CLV_CivilTools
         private static List<Point3d> GetPipePointsFromCogo(
             Editor ed,
             Database db,
-            List<ObjectId> markerIds)
+            List<ObjectId> markerIds,
+            bool follow)
         {
             const double autoPanMaxHalfWidthFeet = 8.0;
             const double autoPanMinHalfWidthFeet = 3.0;
@@ -611,13 +616,12 @@ namespace CLV_CivilTools
             var pts = new List<Point3d>();
             var selectedPointIds = new HashSet<ObjectId>();
             bool first = true;
-            bool zoomedAhead = false;
             double? autoPanViewWidth = null;
             double? autoPanViewHeight = null;
 
             while (true)
             {
-                if (pts.Count >= 2)
+                if (follow && pts.Count >= 2)
                 {
                     double dynamicHalfWidthFeet = ComputeDynamicAutoPanHalfWidth(
                         ed,
@@ -625,7 +629,7 @@ namespace CLV_CivilTools
                         autoPanMinHalfWidthFeet,
                         autoPanMaxHalfWidthFeet);
 
-                    zoomedAhead = TryAutoPanToNextTopOfPipeGroup(
+                    TryAutoPanToNextTopOfPipeGroup(
                         ed,
                         db,
                         pts,
@@ -636,10 +640,6 @@ namespace CLV_CivilTools
                         minAlongFeet,
                         autoPanViewWidth,
                         autoPanViewHeight);
-                }
-                else
-                {
-                    zoomedAhead = false;
                 }
 
                 var peo = new PromptEntityOptions(
@@ -660,9 +660,9 @@ namespace CLV_CivilTools
                     var cp = (CogoPoint)tr.GetObject(per.ObjectId, OpenMode.ForRead);
                     var loc = cp.Location;
 
-                    if (!autoPanViewWidth.HasValue || !autoPanViewHeight.HasValue)
+                    if (follow && (!autoPanViewWidth.HasValue || !autoPanViewHeight.HasValue))
                     {
-                        var curView = ed.GetCurrentView();
+                        using var curView = ed.GetCurrentView();
                         autoPanViewWidth = curView.Width;
                         autoPanViewHeight = curView.Height;
                     }
@@ -675,7 +675,7 @@ namespace CLV_CivilTools
                     var ms = (BlockTableRecord)tr.GetObject(
                         bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
 
-                    var view = ed.GetCurrentView();
+                    using var view = ed.GetCurrentView();
                     double textHeight = Math.Max(view.Height * 0.03, 0.5);
 
                     var txt = new DBText

@@ -959,7 +959,8 @@ UFLS CHECK TAB BUTTON MAP
 - 3P RECTANGLE → `UFLS-3PRECT`
 
 **3D LINEWORK**
-- Top of Pipe (UFLS1) → `UFLS1`
+- Top of Pipe → `UFLS1NOFOLLOW`
+- Top of Pipe (Follow) → `UFLS1`
 - Trim Top of Pipe (UFLS5) → `UFLS5`
 - Label Invert → `UFLS-PIPE-LABEL-3D`
 

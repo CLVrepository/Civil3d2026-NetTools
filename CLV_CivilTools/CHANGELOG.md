@@ -1,3 +1,6 @@
+## 2026-12-09 - Top of Pipe view modes
+- Rename the existing Q1 button to Top of Pipe (Follow) and add Top of Pipe for picking shots and reviewing grade breaks without automatic panning or zooming.
+
 ## 2026-12-09 - Pipe adjustment invert checks
 - PIPE - ALL lists skipped curved pipes by name and handle. It flags straight pipes whose modeled inverts differ from the matched centerline targets by more than 0.01 ft, or whose inverts could not be verified.
 - PIPE - SINGLE reports the matched centerline handle and expected and actual inverts for the selected straight pipe.

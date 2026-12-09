@@ -146,7 +146,8 @@ namespace CLV_CivilTools
 
             // 3D LINEWORK
             layout.Controls.Add(CreateSectionLabel("3D LINEWORK"));
-            layout.Controls.Add(CreateCommandButton("TOP OF PIPE", "UFLS1"));
+            layout.Controls.Add(CreateCommandButton("TOP OF PIPE", "UFLS1NOFOLLOW"));
+            layout.Controls.Add(CreateCommandButton("TOP OF PIPE (FOLLOW)", "UFLS1"));
             layout.Controls.Add(CreateCommandButton("LABEL INVERT", "UFLS-PIPE-LABEL-3D"));
 
             layout.Controls.Add(CreateSectionLabel("INFO"));
