@@ -2184,6 +2184,14 @@ namespace CLV_CivilTools
             return $"{action} to {wall.Kind} (E {endpoint.X:F3}, N {endpoint.Y:F3}, Z {endpoint.Z:F3})";
         }
 
+        private static double NormalizePositiveAngle(double angle)
+        {
+            double twoPi = Math.PI * 2.0;
+            while (angle < 0.0) angle += twoPi;
+            while (angle >= twoPi) angle -= twoPi;
+            return angle;
+        }
+
         private static double ComputeArcFitScore(
             List<Point3d> pts,
             Point2d center,
