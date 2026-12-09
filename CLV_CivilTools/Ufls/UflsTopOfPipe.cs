@@ -1351,11 +1351,15 @@ namespace CLV_CivilTools
             List<(Point2d Center, double Radius)> circles,
             HashSet<ObjectId> visitedBlockDefs)
         {
+            // Dynamic structure blocks retain hidden outlines for their other size states.
+            if (tr.GetObject(entityId, OpenMode.ForRead) is not AcEntity entity || !entity.Visible)
+                return;
+
             var className = entityId.ObjectClass.DxfName.ToUpperInvariant();
 
             if (className == "LWPOLYLINE")
             {
-                var pl = (Polyline)tr.GetObject(entityId, OpenMode.ForRead);
+                var pl = (Polyline)entity;
                 if (IsInnerStructurePolyline(pl, inheritedLayer))
                     AddPolylineGeometry(pl, xform, segments, closedLoops);
 
@@ -1364,7 +1368,7 @@ namespace CLV_CivilTools
 
             if (className == "CIRCLE")
             {
-                var c = (Circle)tr.GetObject(entityId, OpenMode.ForRead);
+                var c = (Circle)entity;
                 if (IsInnerStructureCircle(c, inheritedLayer))
                     AddCircleFootprint(c, xform, circles);
 
@@ -1373,7 +1377,7 @@ namespace CLV_CivilTools
 
             if (className == "LINE")
             {
-                var ln = (Line)tr.GetObject(entityId, OpenMode.ForRead);
+                var ln = (Line)entity;
                 if (IsInnerStructureLine(ln, inheritedLayer))
                     AddLineGeometry(ln, xform, segments);
 
@@ -1382,7 +1386,7 @@ namespace CLV_CivilTools
 
             if (className == "ARC")
             {
-                var arc = (Arc)tr.GetObject(entityId, OpenMode.ForRead);
+                var arc = (Arc)entity;
                 if (IsInnerStructureArc(arc, inheritedLayer))
                     AddArcGeometry(arc, xform, segments);
 
@@ -1391,7 +1395,7 @@ namespace CLV_CivilTools
 
             if (className == "XLINE")
             {
-                var xline = (Xline)tr.GetObject(entityId, OpenMode.ForRead);
+                var xline = (Xline)entity;
                 if (IsInnerStructureXline(xline, inheritedLayer))
                     AddXlineGeometry(xline, xform, segments);
 
@@ -1400,7 +1404,7 @@ namespace CLV_CivilTools
 
             if (className == "RAY")
             {
-                var ray = (Ray)tr.GetObject(entityId, OpenMode.ForRead);
+                var ray = (Ray)entity;
                 if (IsInnerStructureRay(ray, inheritedLayer))
                     AddRayGeometry(ray, xform, segments);
 
@@ -1410,7 +1414,7 @@ namespace CLV_CivilTools
             if (className != "INSERT")
                 return;
 
-            var br = (BlockReference)tr.GetObject(entityId, OpenMode.ForRead);
+            var br = (BlockReference)entity;
             if (br.BlockTableRecord.IsNull)
                 return;
 
