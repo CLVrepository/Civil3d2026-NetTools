@@ -232,7 +232,7 @@ namespace CLV_CivilTools
                     var startBase2d = new Point2d(fittedA.X, fittedA.Y);
                     var endBase2d = new Point2d(fittedB.X, fittedB.Y);
 
-                    if (TryFindNearestIntersectionAlongRayPriority(
+                    if (TryFindNearestWallAlongRay(
                         closedBoundarySegments,
                         openStructureSegments,
                         structureCircles,
@@ -260,7 +260,7 @@ namespace CLV_CivilTools
                         }
                     }
 
-                    if (TryFindNearestIntersectionAlongRayPriority(
+                    if (TryFindNearestWallAlongRay(
                         closedBoundarySegments,
                         openStructureSegments,
                         structureCircles,
@@ -349,6 +349,14 @@ namespace CLV_CivilTools
                         pEnd.Y,
                         pEnd.Z);
                 }
+
+                string startWall = startRayHit || startParamHit
+                    ? $"wall {startRayDistance + startParamDistance:F2} ft from the fitted shot limit"
+                    : "no inner wall intersected";
+                string endWall = endRayHit || endParamHit
+                    ? $"wall {endRayDistance + endParamDistance:F2} ft from the fitted shot limit"
+                    : "no inner wall intersected";
+                ed.WriteMessage($"\nUFLS1: Inner wall check. Start: {startWall}. End: {endWall}.");
 
                 // -------------------------------------------
                 // 4) Compute 3D start/end points
@@ -1360,8 +1368,10 @@ namespace CLV_CivilTools
         private static bool IsLayerMatch(string? entityLayer, string? inheritedLayer)
         {
             string normalizedEntityLayer = NormalizeLayerName(entityLayer);
-            return !string.IsNullOrWhiteSpace(normalizedEntityLayer) &&
-                   normalizedEntityLayer.Equals(LAYER_STRUCT_INNER, StringComparison.OrdinalIgnoreCase);
+            string effectiveLayer = normalizedEntityLayer == "0"
+                ? NormalizeLayerName(inheritedLayer)
+                : normalizedEntityLayer;
+            return effectiveLayer.Equals(LAYER_STRUCT_INNER, StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsInnerStructurePolyline(Polyline pl, string? inheritedLayer)
@@ -1581,8 +1591,8 @@ namespace CLV_CivilTools
             try
             {
                 var btr = (BlockTableRecord)tr.GetObject(blockDefId, OpenMode.ForRead);
-                var nextXform = br.BlockTransform * xform;
-                string? nextInheritedLayer = string.IsNullOrWhiteSpace(br.Layer) ? inheritedLayer : br.Layer;
+                var nextXform = xform * br.BlockTransform;
+                string? nextInheritedLayer = NormalizeLayerName(br.Layer) == "0" ? inheritedLayer : br.Layer;
 
                 foreach (ObjectId childId in btr)
                 {
@@ -2250,7 +2260,7 @@ namespace CLV_CivilTools
         }
 
 
-        private static bool TryFindNearestIntersectionAlongRayPriority(
+        private static bool TryFindNearestWallAlongRay(
             List<(Point2d P0, Point2d P1)> boundarySegments,
             List<(Point2d P0, Point2d P1)> openSegments,
             List<(Point2d Center, double Radius)> circles,
@@ -2258,38 +2268,18 @@ namespace CLV_CivilTools
             Vector2d dirUnit,
             out double distance)
         {
-            distance = 0.0;
-
-            var segmentHits = new List<double>();
-            foreach (var seg in boundarySegments)
+            double nearest = double.PositiveInfinity;
+            foreach (var seg in boundarySegments.Concat(openSegments))
             {
-                if (TryIntersectSegment(basePt, dirUnit, seg.P0, seg.P1, out double s) && s > 1e-6)
-                    segmentHits.Add(s);
+                if (TryIntersectSegment(basePt, dirUnit, seg.P0, seg.P1, out double hit) && hit >= -1e-6)
+                    nearest = Math.Min(nearest, Math.Max(0.0, hit));
             }
 
-            foreach (var seg in openSegments)
-            {
-                if (TryIntersectSegment(basePt, dirUnit, seg.P0, seg.P1, out double s) && s > 1e-6)
-                    segmentHits.Add(s);
-            }
+            if (TryFindNearestIntersectionAlongRay(circles, basePt, dirUnit, out double circleHit))
+                nearest = Math.Min(nearest, circleHit);
 
-            if (segmentHits.Count > 0)
-            {
-                distance = segmentHits.Min();
-                return true;
-            }
-
-            return TryFindNearestIntersectionAlongRay(circles, basePt, dirUnit, out distance);
-        }
-
-        private static bool TryFindNearestIntersectionAlongRay(
-            List<(Point2d P0, Point2d P1)> segments,
-            List<(Point2d Center, double Radius)> circles,
-            Point2d basePt,
-            Vector2d dirUnit,
-            out double distance)
-        {
-            return TryFindNearestIntersectionAlongRayPriority(segments, new List<(Point2d P0, Point2d P1)>(), circles, basePt, dirUnit, out distance);
+            distance = nearest;
+            return double.IsFinite(nearest);
         }
 
         private static bool TryFindNearestIntersectionAlongRay(
@@ -2317,10 +2307,10 @@ namespace CLV_CivilTools
                     double s1 = (-b - sqrtDisc) / (2.0 * a);
                     double s2 = (-b + sqrtDisc) / (2.0 * a);
 
-                    if (s1 > 1e-6)
-                        circleHits.Add(s1);
-                    if (s2 > 1e-6)
-                        circleHits.Add(s2);
+                    if (s1 >= -1e-6)
+                        circleHits.Add(Math.Max(0.0, s1));
+                    if (s2 >= -1e-6)
+                        circleHits.Add(Math.Max(0.0, s2));
                 }
             }
 

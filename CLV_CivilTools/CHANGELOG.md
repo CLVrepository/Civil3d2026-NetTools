@@ -1,3 +1,6 @@
+## 2026-12-09 - Top of Pipe inner-wall extension
+- Recognize inner-wall geometry on layer 0 inside blocks inserted on the inner-wall layer, including nested block transforms. Pick the nearest wall intersection across segments and circles, and report the result at each end.
+
 ## 2026-12-09 - Top of Pipe follow and point selection
 - Center Follow on a nearby COGO shot in display coordinates and keep the initial magnification. Limit the forward search to the larger of the initial view span or twice the last shot spacing.
 - Finish the fit only when Enter ends point selection. Escape or a selection error cancels line creation, and the command reports how many shots feed the fit.
