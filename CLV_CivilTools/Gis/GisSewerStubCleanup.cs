@@ -110,7 +110,7 @@ namespace CLV_CivilTools.Gis
             {
                 Output[] owners = archive.Outputs.Where(item => item.Id == original.Id &&
                     (item.Role == "SinglePipe" || item.Role == "PipeCenter") && SameName(item.Name, original.Name)).ToArray();
-                if (owners.Length != 1 || tr.GetObject(original.Id, OpenMode.ForRead, false) is not Line line || line.GetType() != typeof(Line))
+                if (owners.Length != 1 || tr.GetObject(original.Id, OpenMode.ForRead, false) is not Curve curve)
                     throw new InvalidOperationException("Open-end pipe ownership is missing or ambiguous.");
                 if (!GisImportCommands.TryReadSewerPipeData(original.Id, out var data, out string detail, allowBlankEndpoints: true) || data == null)
                     throw new InvalidOperationException("Open-end pipe native OD read failed: " + detail);
@@ -120,9 +120,9 @@ namespace CLV_CivilTools.Gis
                     throw new InvalidOperationException("Open-end pipe endpoint identity is ambiguous.");
                 // The original accepted null-end contract is retained. No snapping,
                 // shortening, extending or wall/centerline edits occur in cleanup.
-                bool atStart = NearOpenEnd(line.StartPoint, anchor, kind), atEnd = NearOpenEnd(line.EndPoint, anchor, kind);
+                bool atStart = NearOpenEnd(curve.StartPoint, anchor, kind), atEnd = NearOpenEnd(curve.EndPoint, anchor, kind);
                 if (atStart == atEnd) throw new InvalidOperationException("Open-end point does not resolve to exactly one unchanged pipe terminal.");
-                Point3d terminal = atStart ? line.StartPoint : line.EndPoint;
+                Point3d terminal = atStart ? curve.StartPoint : curve.EndPoint;
                 result.Add(new StubPipeLink(original.Id.Handle.ToString(), original.Name, atStart, terminal.X, terminal.Y, terminal.Z));
             }
             return result.OrderBy(item => item.Handle, StringComparer.Ordinal).ToArray();

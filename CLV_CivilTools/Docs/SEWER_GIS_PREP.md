@@ -1,3 +1,9 @@
+## 2026-12-10 - Sewer curved-pipe preparation
+
+- Sewer GIS Prep All accepts horizontal arcs and open, zero-width lightweight polylines in addition to straight lines. Curves keep their path and original source handle with verified pipe OD.
+- Larger pipes use native offsets for both walls. Connected ends are clipped to the OD-bound outer manhole circles. Ambiguous crossings, unsupported entity types and failed offsets stop the batch before cleanup.
+- To verify in Civil 3D, run on a fresh imported copy containing straight and curved pipes. Check the wall intersections and OD, then repeat the command to confirm archive verification and no duplicate outputs.
+
 ## 2026-10-21 - Sewer native representation payload S11-TAG-METADATA
 - Supersedes the value-2 compatibility patch: the next reported circle F42 has Int32 value 3. Treat the native 1071 signed Int32 as opaque metadata rather than a fixed enum; no inner/outer/stub role or undocumented numeric range is inferred.
 - Exact four-item code/type/application/version/self-handle validation, evaluated dynamic Circle ownership, native self-resolution, empty OD and absent leaf extension dictionary remain required. Capture/sign the actual integer and require clones to retain that exact value before removing only the proved native tag on new output. Source definitions remain untouched.

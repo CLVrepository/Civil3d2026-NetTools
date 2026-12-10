@@ -53,7 +53,20 @@ namespace CLV_CivilTools.Gis
                             report.AppendLine($"  OD Name={data.Name}; StructureStart={data.StructureStart}; StructureEnd={data.StructureEnd}; diameterFeet={N(data.DiameterFeet)}; size={SewerPreparationRules.ClassifyDiameter(data.DiameterFeet)}");
                             var sourceLayer = (LayerTableRecord)tr.GetObject(entity.LayerId, OpenMode.ForRead);
                             report.AppendLine($"  sourceLayerLocked={sourceLayer.IsLocked}");
-                            if (entity.GetType() != typeof(Line)) throw new InvalidOperationException("Only an exact LINE is supported by current conversion.");
+                            if (entity is not Line)
+                            {
+                                Curve curve = RequireSupportedSewerCurve(entity);
+                                report.AppendLine($"  WCS Start={P(curve.StartPoint)} End={P(curve.EndPoint)}");
+                                SewerManholePlan? curveFirst = null, curveLast = null;
+                                if ((data.StructureStart.Length != 0 && !byName.TryGetValue(data.StructureStart, out curveFirst)) ||
+                                    (data.StructureEnd.Length != 0 && !byName.TryGetValue(data.StructureEnd, out curveLast)))
+                                    throw new InvalidOperationException("Nonblank OD endpoint does not resolve to a verified structure.");
+                                var orientation = SewerTerminalOrientation.Plan(Coordinates(curve.StartPoint), Coordinates(curve.EndPoint),
+                                    curveFirst == null ? null : Terminal(curveFirst), curveLast == null ? null : Terminal(curveLast),
+                                    (start, end) => { CurveClipInterval(curve, start, end); });
+                                report.AppendLine($"  Curve orientation: forward={orientation.Forward}, reverse={orientation.Reverse}, unique={orientation.Unique}; Forward: {orientation.ForwardReason}; Reverse: {orientation.ReverseReason}");
+                                continue;
+                            }
                             var line = (Line)entity;
                             report.AppendLine($"  WCS Start={P(line.StartPoint)} End={P(line.EndPoint)} Normal={P(new Point3d(line.Normal.X, line.Normal.Y, line.Normal.Z))} Thickness={N(line.Thickness)}");
                             bool planar = true;

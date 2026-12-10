@@ -14,6 +14,13 @@ bool legacyReverse = SewerTerminalOrientation.LegacyPointMatches(start, b, 0.10)
 Check("Reproduces previous production center gate rejection", !legacyForward && !legacyReverse);
 var current = SewerTerminalOrientation.Plan(start, end, a, b);
 Check("OD-bound off-center endpoints have unique forward orientation", current.Unique && current.Forward);
+Check("Curve proof chooses the OD-bound order without using the straight chord",
+    SewerTerminalOrientation.Plan(start, end, a, b, (first, last) =>
+    {
+        if (first?.Id != "A" || last?.Id != "B") throw new InvalidOperationException("Wrong curve terminal order.");
+    }) is { Unique: true, Forward: true });
+Check("Curve proof still requires the verified terminal elevations",
+    !SewerTerminalOrientation.Plan(start, end, a with { CircleZ = 1 }, b, (_, _) => { }).Unique);
 var clip = SewerCircleTrim.Plan(new(1, 0), new(9, 0), a.Circle, b.Circle);
 Check("Existing production clip produces x=2 and x=8", clip.Kind == SewerClipKind.Trimmed && Math.Abs(1 + 8 * clip.StartParameter - 2) < 1e-12 && Math.Abs(1 + 8 * clip.EndParameter - 8) < 1e-12);
 Check("Reversed off-center line has unique reverse orientation", SewerTerminalOrientation.Plan(end, start, a, b) is { Unique: true, Reverse: true });

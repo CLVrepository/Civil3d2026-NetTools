@@ -16,19 +16,19 @@ namespace CLV_CivilTools.Gis
     internal static class SewerTerminalOrientation
     {
         internal static SewerOrientationDecision Plan(SewerPoint3 start, SewerPoint3 end,
-            SewerTerminal? first, SewerTerminal? last)
+            SewerTerminal? first, SewerTerminal? last, Action<SewerCircle?, SewerCircle?>? proveCurve = null)
         {
-            bool forward = Try(start, end, first, last, out string forwardReason);
+            bool forward = Try(start, end, first, last, proveCurve, out string forwardReason);
             // Two present blank OD endpoints have no structure association to
             // orient. Preserve the source LINE direction after geometry proof.
             if (first == null && last == null)
                 return new SewerOrientationDecision(forward, false, forwardReason, "No named endpoints; source direction is preserved.");
-            bool reverse = Try(start, end, last, first, out string reverseReason);
+            bool reverse = Try(start, end, last, first, proveCurve, out string reverseReason);
             return new SewerOrientationDecision(forward, reverse, forwardReason, reverseReason);
         }
 
         private static bool Try(SewerPoint3 start, SewerPoint3 end, SewerTerminal? first,
-            SewerTerminal? last, out string reason)
+            SewerTerminal? last, Action<SewerCircle?, SewerCircle?>? proveCurve, out string reason)
         {
             reason = "";
             if (!Finite(start) || !Finite(end) || start.Z != end.Z)
@@ -37,6 +37,20 @@ namespace CLV_CivilTools.Gis
             { reason = "Both OD terminals claim the same structure identity."; return false; }
             if (!Terminal(start, first, out reason)) { reason = "Start: " + reason; return false; }
             if (!Terminal(end, last, out reason)) { reason = "End: " + reason; return false; }
+            if (proveCurve != null)
+            {
+                try
+                {
+                    proveCurve(first?.Circle, last?.Circle);
+                    reason = "Verified curve crossings and open terminals.";
+                    return true;
+                }
+                catch (Exception error)
+                {
+                    reason = error.Message;
+                    return false;
+                }
+            }
             var clip = SewerCircleTrim.Plan(new SewerPoint2(start.X, start.Y), new SewerPoint2(end.X, end.Y),
                 first?.Kind == SewerOpenEndKind.None ? first.Circle : null,
                 last?.Kind == SewerOpenEndKind.None ? last.Circle : null);

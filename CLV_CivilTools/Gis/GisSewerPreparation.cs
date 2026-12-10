@@ -29,7 +29,7 @@ namespace CLV_CivilTools.Gis
 
         private sealed record Segment(Point3d Start, Point3d End);
         private sealed record PipePlan(ObjectId Id, GisImportCommands.SewerPipeData Data,
-            string OriginalSignature, Segment Center, Segment? Positive, Segment? Negative);
+            string OriginalSignature, Curve Center, Curve? Positive, Curve? Negative);
         private sealed record Output(ObjectId Id, string Role, string Name, string Shape,
             GisImportCommands.ObjectDataFingerprintState OdState, string OdFingerprint);
         private sealed record StructureArchive(string Handle, string Name, string Part, Point3d Position,
@@ -42,9 +42,10 @@ namespace CLV_CivilTools.Gis
         {
             if (document != AcadApp.DocumentManager.MdiActiveDocument)
                 throw new InvalidOperationException("Sewer preparation requires the active drawing.");
-            int structures = 0, pipes = 0, walls = 0, singleLines = 0, markers = 0, erasedPoints = 0, erasedStubs = 0, erasedConnections = 0;
+            int structures = 0, pipes = 0, walls = 0, singlePaths = 0, markers = 0, erasedPoints = 0, erasedStubs = 0, erasedConnections = 0;
             var retainedPoints = new HashSet<ObjectId>();
             bool committed = false;
+            var stagedCurves = new List<Curve>();
             try
             {
                 using (document.LockDocument())
@@ -57,7 +58,7 @@ namespace CLV_CivilTools.Gis
                     if (!string.Equals(model.Name, BlockTableRecord.ModelSpace, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("Sewer preparation requires model space.");
 
-                    document.Editor.WriteMessage("\nCLV-GIS-SSWR-GIS 2026.10.21-S11-TAG-METADATA: checking sewer OD, archive ownership and verified source point cleanup...");
+                    document.Editor.WriteMessage("\nCLV-GIS-SSWR-GIS 2026.12.10-S12-CURVES: checking sewer pipe geometry, OD and archive ownership...");
                     BatchArchive? prior = ReadArchive(db, transaction);
                     if (prior != null)
                     {
@@ -79,7 +80,7 @@ namespace CLV_CivilTools.Gis
 
                     SewerManholeBatch manholes = GisSewerManholePlanner.Plan(db, transaction);
                     var reviews = new List<string>(manholes.Reviews);
-                    IReadOnlyList<PipePlan> plannedPipes = PlanPipes(db, transaction, model, manholes.Structures, reviews);
+                    IReadOnlyList<PipePlan> plannedPipes = PlanPipes(db, transaction, model, manholes.Structures, reviews, stagedCurves);
                     ConfirmGenericLaterals(document, transaction, plannedPipes, reviews);
                     foreach (SewerManholePlan manhole in manholes.Structures.Where(item => !item.IsOpenEnd))
                     {
@@ -106,7 +107,7 @@ namespace CLV_CivilTools.Gis
                         document.Editor.WriteMessage("\nCLV-GIS-SSWR-GIS: no supported imported sewer structures or pipes were found.");
                         return true;
                     }
-                    document.Editor.WriteMessage("\nSEWER: preflight passed for {0} manholes and {1} straight pipes; preparing geometry and verifying OD...",
+                    document.Editor.WriteMessage("\nSEWER: preflight passed for {0} manholes and {1} pipes; preparing geometry and verifying OD...",
                         manholes.Structures.Count(item => !item.IsOpenEnd), plannedPipes.Count);
 
                     foreach ((string name, string linetype) in new[]
@@ -144,28 +145,26 @@ namespace CLV_CivilTools.Gis
 
                     foreach (PipePlan pipe in plannedPipes)
                     {
-                        var source = (Line)transaction.GetObject(pipe.Id, OpenMode.ForRead);
+                        var source = (Curve)transaction.GetObject(pipe.Id, OpenMode.ForRead);
                         if (GisNewDrawingClone.ReadPrimitiveSignature(source, transaction) != pipe.OriginalSignature)
                             throw new InvalidOperationException($"Pipe {pipe.Id.Handle} changed after preflight.");
                         RequireOd(pipe.Id, GisImportCommands.ObjectDataFingerprintState.Present, pipe.Data.ObjectDataFingerprint);
                         if (!source.IsWriteEnabled) source.UpgradeOpen();
-                        source.StartPoint = pipe.Center.Start;
-                        source.EndPoint = pipe.Center.End;
+                        ApplyPipeGeometry(source, pipe.Center);
                         source.Layer = pipe.Positive == null ? PipeLayer : CenterLayer;
-                        VerifySegment(source, pipe.Center);
                         RequireOd(pipe.Id, GisImportCommands.ObjectDataFingerprintState.Present, pipe.Data.ObjectDataFingerprint);
                         outputIds.Add((pipe.Id, pipe.Positive == null ? "SinglePipe" : "PipeCenter", pipe.Data.Name));
                         if (pipe.Positive != null)
                         {
-                            Line positive = AppendWall(model, transaction, source, pipe.Positive);
-                            Line negative = AppendWall(model, transaction, source, pipe.Negative!);
+                            Curve positive = AppendWall(model, transaction, source, pipe.Positive);
+                            Curve negative = AppendWall(model, transaction, source, pipe.Negative!);
                             CopyOd(source.ObjectId, positive.ObjectId, pipe.Data.ObjectDataFingerprint);
                             CopyOd(source.ObjectId, negative.ObjectId, pipe.Data.ObjectDataFingerprint);
                             outputIds.Add((positive.ObjectId, "PositiveWall", pipe.Data.Name));
                             outputIds.Add((negative.ObjectId, "NegativeWall", pipe.Data.Name));
                             walls += 2;
                         }
-                        else singleLines++;
+                        else singlePaths++;
                         source.RecordGraphicsModified(true);
                     }
 
@@ -212,7 +211,7 @@ namespace CLV_CivilTools.Gis
                 }
                 try { document.Editor.Regen(); document.Editor.UpdateScreen(); }
                 catch (System.Exception error) { document.Editor.WriteMessage("\nSEWER DISPLAY WARNING: {0}", error.Message); }
-                document.Editor.WriteMessage($"\nCLV-GIS-SSWR-GIS: verified manholes={structures}, pipes={pipes}, under-12-inch single lines={singleLines}, offset walls={walls}, owned markers removed={markers}, verified manhole points removed={erasedPoints}, verified stub points archived/removed={erasedStubs}, verified connection points archived/removed={erasedConnections}. Pipe linework was clipped at verified manhole outer circles; open pipe terminal geometry was retained. Object Data and ownership were read back; no broad cleanup or LISP command was queued.");
+                document.Editor.WriteMessage($"\nCLV-GIS-SSWR-GIS: verified manholes={structures}, pipes={pipes}, under-12-inch single paths={singlePaths}, offset walls={walls}, owned markers removed={markers}, verified manhole points removed={erasedPoints}, verified stub points archived/removed={erasedStubs}, verified connection points archived/removed={erasedConnections}. Pipe linework was clipped at verified manhole outer circles; open pipe terminal geometry was retained. Object Data and ownership were read back; no broad cleanup or LISP command was queued.");
                 if (retainedPoints.Count > 0)
                     document.Editor.WriteMessage("\nRetained imported points requiring ownership/metadata review: {0}. Their complete native OD is also on the new outer circles; other instance data was left on the points.",
                         string.Join(", ", retainedPoints.Select(id => id.Handle.ToString())));
@@ -225,10 +224,14 @@ namespace CLV_CivilTools.Gis
                     : "\nCLV-GIS-SSWR-GIS stopped; the managed transaction was not committed: {0}", error.ToString());
                 return false;
             }
+            finally
+            {
+                foreach (Curve curve in stagedCurves) curve.Dispose();
+            }
         }
 
         private static IReadOnlyList<PipePlan> PlanPipes(Database db, Transaction tr, BlockTableRecord model,
-            IReadOnlyList<SewerManholePlan> structures, List<string> reviews)
+            IReadOnlyList<SewerManholePlan> structures, List<string> reviews, List<Curve> stagedCurves)
         {
             var result = new List<PipePlan>();
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -248,45 +251,61 @@ namespace CLV_CivilTools.Gis
                     if (!GisImportCommands.TryReadSewerPipeData(id, out var data, out string detail, allowBlankEndpoints: true) || data == null)
                         throw new InvalidOperationException(detail);
                     if (!names.Add(data.Name)) throw new InvalidOperationException("Duplicate sewer pipe Name.");
-                    if (entity.GetType() != typeof(Line))
-                        throw new InvalidOperationException("Only straight LINE input is supported by this sewer stage; curves/polylines are retained without conversion.");
-                    var line = (Line)entity;
-                    RequirePlanarLine(line);
+                    Curve curve = RequireSupportedSewerCurve(entity);
                     RequireUnlocked(tr, id);
                     SewerManholePlan? first = null, last = null;
                     if ((data.StructureStart.Length != 0 && !byName.TryGetValue(data.StructureStart, out first)) ||
                         (data.StructureEnd.Length != 0 && !byName.TryGetValue(data.StructureEnd, out last)))
                         throw new InvalidOperationException("StructureStart/StructureEnd does not resolve to a unique verified sewer structure, exact -CONN connection, or explicit null end.");
                     SewerOrientationDecision orientation = SewerTerminalOrientation.Plan(
-                        Coordinates(line.StartPoint), Coordinates(line.EndPoint), first == null ? null : Terminal(first), last == null ? null : Terminal(last));
+                        Coordinates(curve.StartPoint), Coordinates(curve.EndPoint), first == null ? null : Terminal(first), last == null ? null : Terminal(last),
+                        curve is Line ? null : (startBoundary, endBoundary) =>
+                        {
+                            CurveClipInterval(curve, startBoundary, endBoundary);
+                        });
                     if (!orientation.Unique)
                         throw new InvalidOperationException("Pipe endpoints do not establish one unique OD-bound circular/open-end orientation. " +
                             $"Forward={orientation.Forward}: {orientation.ForwardReason}; Reverse={orientation.Reverse}: {orientation.ReverseReason}. " +
                             "Run CLV-GIS-SSWR-DIAG for the complete batch coordinates and clipping probes.");
                     bool forward = orientation.Forward;
                     SewerManholePlan? start = forward ? first : last, end = forward ? last : first;
-                    if ((start != null && Math.Abs(start.SourcePosition.Z - line.StartPoint.Z) > Tolerance) ||
-                        (end != null && Math.Abs(end.SourcePosition.Z - line.EndPoint.Z) > Tolerance))
+                    if ((start != null && Math.Abs(start.SourcePosition.Z - curve.StartPoint.Z) > Tolerance) ||
+                        (end != null && Math.Abs(end.SourcePosition.Z - curve.EndPoint.Z) > Tolerance))
                         throw new InvalidOperationException("Pipe and imported endpoint points have different elevations; no flattening was applied.");
-                    SewerCircle? startCircle = start == null ? null : Boundary(start, line.StartPoint.Z),
-                        endCircle = end == null ? null : Boundary(end, line.StartPoint.Z);
-                    Segment center = Clip(line.StartPoint, line.EndPoint, startCircle, endCircle);
-                    Segment? positive = null, negative = null;
+                    SewerCircle? startCircle = start == null ? null : Boundary(start, curve.StartPoint.Z),
+                        endCircle = end == null ? null : Boundary(end, curve.StartPoint.Z);
                     SewerPipeSizeKind size = SewerPreparationRules.ClassifyDiameter(data.DiameterFeet);
                     if (size == SewerPipeSizeKind.Invalid) throw new InvalidOperationException("InsideDiameter must be positive finite feet.");
+                    string signature = GisNewDrawingClone.ReadPrimitiveSignature(curve, tr);
+                    if (curve is not Line)
+                    {
+                        Curve curvedCenter = StageClippedCurve(curve, startCircle, endCircle, stagedCurves);
+                        Curve? curvedPositive = null, curvedNegative = null;
+                        if (size == SewerPipeSizeKind.CenterAndWalls)
+                        {
+                            curvedPositive = StageCurveWall(curve, data.DiameterFeet / 2.0, startCircle, endCircle, stagedCurves);
+                            curvedNegative = StageCurveWall(curve, -data.DiameterFeet / 2.0, startCircle, endCircle, stagedCurves);
+                        }
+                        result.Add(new PipePlan(id, data, signature, curvedCenter, curvedPositive, curvedNegative));
+                        continue;
+                    }
+                    Segment center = Clip(curve.StartPoint, curve.EndPoint, startCircle, endCircle);
+                    Segment? positive = null, negative = null;
                     if (size == SewerPipeSizeKind.CenterAndWalls)
                     {
-                        Vector3d direction = line.EndPoint - line.StartPoint;
+                        Vector3d direction = curve.EndPoint - curve.StartPoint;
                         double length = Math.Sqrt(direction.X * direction.X + direction.Y * direction.Y);
                         if (!double.IsFinite(length) || length <= Tolerance)
                             throw new InvalidOperationException("The pipe direction cannot safely represent a wall offset.");
                         var shift = new Vector3d(-direction.Y / length, direction.X / length, 0) * (data.DiameterFeet / 2.0);
                         if (!double.IsFinite(shift.X) || !double.IsFinite(shift.Y) || !double.IsFinite(shift.Length) || shift.Length <= Tolerance)
                             throw new InvalidOperationException("The pipe wall offset cannot be represented safely.");
-                        positive = Clip(Offset(line.StartPoint, shift), Offset(line.EndPoint, shift), startCircle, endCircle);
-                        negative = Clip(Offset(line.StartPoint, -shift), Offset(line.EndPoint, -shift), startCircle, endCircle);
+                        positive = Clip(Offset(curve.StartPoint, shift), Offset(curve.EndPoint, shift), startCircle, endCircle);
+                        negative = Clip(Offset(curve.StartPoint, -shift), Offset(curve.EndPoint, -shift), startCircle, endCircle);
                     }
-                    result.Add(new PipePlan(id, data, GisNewDrawingClone.ReadPrimitiveSignature(line, tr), center, positive, negative));
+                    result.Add(new PipePlan(id, data, signature, StageLine(center, stagedCurves),
+                        positive == null ? null : StageLine(positive, stagedCurves),
+                        negative == null ? null : StageLine(negative, stagedCurves)));
                 }
                 catch (System.Exception error) { reviews.Add($"Pipe handle {id.Handle}: {error.Message}"); }
             }
@@ -325,8 +344,8 @@ namespace CLV_CivilTools.Gis
             // Revalidate their full source geometry and typed OD before any writes.
             foreach (PipePlan plan in generic)
             {
-                if (tr.GetObject(plan.Id, OpenMode.ForRead) is not Line line ||
-                    !string.Equals(GisNewDrawingClone.ReadPrimitiveSignature(line, tr), plan.OriginalSignature, StringComparison.Ordinal))
+                if (tr.GetObject(plan.Id, OpenMode.ForRead) is not Curve curve ||
+                    !string.Equals(GisNewDrawingClone.ReadPrimitiveSignature(curve, tr), plan.OriginalSignature, StringComparison.Ordinal))
                     throw new InvalidOperationException("A confirmed lateral changed during the batch prompt.");
                 RequireOd(plan.Id, GisImportCommands.ObjectDataFingerprintState.Present, plan.Data.ObjectDataFingerprint);
             }
@@ -386,11 +405,6 @@ namespace CLV_CivilTools.Gis
                 throw new InvalidOperationException("Sewer LINE must have finite horizontal world-XY geometry and zero thickness. Unsupported/nonplanar inputs are retained; no flattening is performed.");
         }
         private static bool Finite(Point3d point) => double.IsFinite(point.X) && double.IsFinite(point.Y) && double.IsFinite(point.Z);
-        private static void VerifySegment(Line line, Segment segment)
-        {
-            if (line.StartPoint != segment.Start || line.EndPoint != segment.End)
-                throw new InvalidOperationException("Clipped LINE did not retain the planned endpoints.");
-        }
         private static void RequireUnlocked(Transaction tr, ObjectId id)
         {
             var entity = (Entity)tr.GetObject(id, OpenMode.ForRead, false);
@@ -452,16 +466,16 @@ namespace CLV_CivilTools.Gis
             // Native OD may own extension data after transfer. Its complete fingerprint
             // is verified separately; do not reject or clear that native storage.
         }
-        private static Line AppendWall(BlockTableRecord model, Transaction tr, Line source, Segment plan)
+        private static Curve AppendWall(BlockTableRecord model, Transaction tr, Curve source, Curve plan)
         {
-            var wall = new Line(plan.Start, plan.End);
+            var wall = (Curve)plan.Clone();
             try
             {
                 wall.SetPropertiesFrom(source); wall.LineWeight = source.LineWeight;
                 wall.Transparency = source.Transparency; wall.Layer = PipeLayer;
                 if (!model.IsWriteEnabled) model.UpgradeOpen();
                 model.AppendEntity(wall); tr.AddNewlyCreatedDBObject(wall, true);
-                VerifySegment(wall, plan);
+                VerifyPipeGeometry(wall, plan);
                 return wall;
             }
             catch { if (wall.ObjectId.IsNull) wall.Dispose(); throw; }

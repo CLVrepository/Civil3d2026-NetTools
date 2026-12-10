@@ -114,8 +114,8 @@ namespace CLV_CivilTools.Gis
         // durable sewer ownership checks without changing the clone workflow.
         internal static string ReadPrimitiveSignature(Entity entity, Transaction transaction)
         {
-            if (entity is not Line && entity is not Circle)
-                throw new InvalidOperationException("Primitive signature requires a LINE or CIRCLE.");
+            if (entity is not (Line or Circle or Arc or Polyline))
+                throw new InvalidOperationException("Primitive signature requires a LINE, CIRCLE, ARC or lightweight POLYLINE.");
             return GeometrySignature(entity, transaction);
         }
 
